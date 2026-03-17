@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Bảng Tra Cứu Đa Nhiệm</title>
+  <style>
+    :root {
+      --primary: #4CAF50;
+      --primary-hover: #45a049;
+      --bg-color: #f4f7f6;
+      --box-bg: #ffffff;
+      --text-main: #333;
+    }
+    body { 
+      font-family: 'Segoe UI', Arial, sans-serif; 
+      background-color: var(--bg-color); 
+      margin: 0; 
+      padding: 20px; 
+      color: var(--text-main);
+    }
+    
+    /* Thanh điều khiển trên cùng */
+    .header { 
+      display: flex; 
+      justify-content: space-between; 
+      align-items: center; 
+      margin-bottom: 20px; 
+      background: var(--box-bg); 
+      padding: 15px 20px; 
+      border-radius: 8px; 
+      box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+    }
+    h2 { margin: 0; color: var(--primary); }
+    .controls { display: flex; align-items: center; gap: 15px; }
+    #syncBtn { 
+      background: var(--primary); color: white; border: none; 
+      padding: 10px 15px; cursor: pointer; border-radius: 5px; 
+      font-weight: bold; transition: 0.2s;
+    }
+    #syncBtn:hover { background: var(--primary-hover); }
+    #syncBtn:disabled { background: #ccc; cursor: not-allowed; }
+    #statusMsg { font-size: 14px; font-weight: bold; }
+
+    /* Lưới chứa 6 ô tra cứu */
+    .grid-container {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(350px, 1fr));
+      gap: 20px;
+    }
+
+    /* Style cho từng ô tra cứu độc lập */
+    .search-widget {
+      background: var(--box-bg);
+      padding: 20px;
+      border-radius: 8px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+      position: relative;
+      border-top: 4px solid var(--primary);
+      display: flex;
+      flex-direction: column;
+    }
+    .widget-title { margin-top: 0; font-size: 16px; color: #555; margin-bottom: 15px; border-bottom: 1px solid #eee; padding-bottom: 5px;}
+    
+    input, select { 
+      width: 100%; padding: 10px; margin-bottom: 10px; 
+      box-sizing: border-box; border: 1px solid #ddd; 
+      border-radius: 4px; font-size: 14px;
+    }
+    input:focus, select:focus { outline: none; border-color: var(--primary); }
+    
+    .autocomplete-container { position: relative; }
+    .suggestions { 
+      position: absolute; top: 40px; left: 0; right: 0; 
+      background: white; border: 1px solid #ddd; border-top: none;
+      max-height: 200px; overflow-y: auto; display: none; 
+      z-index: 10; box-shadow: 0px 4px 6px rgba(0,0,0,0.1); 
+      border-radius: 0 0 4px 4px;
+    }
+    .suggestion-item { padding: 10px; cursor: pointer; border-bottom: 1px solid #eee; font-size: 14px; }
+    .suggestion-item:hover { background-color: #f0f8ff; color: var(--primary); }
+    
+    .result-box { margin-top: 10px; display: none; flex-grow: 1; display: flex; flex-direction: column;}
+    .box-title { font-weight: bold; font-size: 13px; color: #666; margin: 10px 0 5px 0; }
+    .content-b { margin: 0 0 15px 0; font-size: 14px; color: #0056b3; line-height: 1.5; background: #f8f9fa; padding: 10px; border-radius: 4px; border-left: 3px solid #0056b3;}
+    .next-content { padding: 10px; background: #eef2f5; border-radius: 4px; font-size: 14px; color: #333; line-height: 1.5; display: none; border-left: 3px solid var(--primary); flex-grow: 1;}
+  </style>
+</head>
+<body>
+
+  <div class="header">
+    <h2>Bảng Tra Cứu Đa Nhiệm (6 Ô)</h2>
+    <div class="controls">
+      <span id="statusMsg" style="color: #666;">Đang kiểm tra dữ liệu...</span>
+      <button id="syncBtn">🔄 Tải/Cập nhật Dữ liệu</button>
+    </div>
+  </div>
+
+  <div class="grid-container" id="appGrid"></div>
+
+  <script>
+    // --- 1. CẤU HÌNH ---
+    // DÁN LINK WEB APP TỪ GOOGLE APPS SCRIPT VÀO ĐÂY
+    const API_URL = 'https://script.google.com/macros/s/AKfycbz3HSesZp3uY-FzNWFCmBA7YxPePa6bHU4dIwOMNVyXrtyplgmvUd9Wrbe_ZNTM0K4IpA/exec';
+    let globalData = []; // Biến RAM dùng chung cho cả 6 ô
+
+    // --- 2. QUẢN LÝ DỮ LIỆU ---
+    const syncBtn = document.getElementById('syncBtn');
+    const statusMsg = document.getElementById('statusMsg');
+
+    document.addEventListener('DOMContentLoaded', () => {
+      // Đọc dữ liệu từ Web LocalStorage
+      const savedData = localStorage.getItem('sheetDataLocal');
+      if (savedData) {
+        globalData = JSON.parse(savedData);
+        statusMsg.textContent = `Sẵn sàng (${globalData.length} dòng).`;
+        statusMsg.style.color = "green";
+      } else {
+        statusMsg.textContent = "Chưa có dữ liệu. Hãy bấm Tải!";
+        statusMsg.style.color = "red";
+      }
+      initGrid(); // Khởi tạo 6 ô
+    });
+
+    syncBtn.addEventListener('click', async () => {
+      statusMsg.textContent = "Đang tải dữ liệu từ Google Sheet...";
+      statusMsg.style.color = "orange";
+      syncBtn.disabled = true;
+      
+      try {
+        const res = await fetch(API_URL);
+        const json = await res.json();
+        
+        if (json.data) {
+          globalData = json.data;
+          localStorage.setItem('sheetDataLocal', JSON.stringify(globalData)); // Lưu offline
+          statusMsg.textContent = `Cập nhật thành công (${globalData.length} dòng).`;
+          statusMsg.style.color = "green";
+        }
+      } catch (err) {
+        statusMsg.textContent = "Lỗi mạng! Không thể tải.";
+        statusMsg.style.color = "red";
+      } finally {
+        syncBtn.disabled = false;
+      }
+    });
+
+    // --- 3. CLASS GIAO DIỆN TỪNG Ô TRA CỨU ---
+    class SearchWidget {
+      constructor(index, container) {
+        this.index = index;
+        
+        // Tạo giao diện HTML cho ô này
+        const wrapper = document.createElement('div');
+        wrapper.className = 'search-widget';
+        wrapper.innerHTML = `
+          <div class="widget-title">Công cụ tra cứu #${index}</div>
+          <div class="autocomplete-container">
+            <input type="text" class="search-input" placeholder="Gõ từ khóa..." autocomplete="off">
+            <div class="suggestions"></div>
+          </div>
+          <div class="result-box">
+            <div class="box-title">Nội dung:</div>
+            <div class="content-b">Chưa chọn từ khóa</div>
+            
+            <div class="box-title">10 từ khóa tiếp theo:</div>
+            <select class="next-select"><option>Trống</option></select>
+            <div class="next-content"></div>
+          </div>
+        `;
+        container.appendChild(wrapper);
+
+        // Ánh xạ các thành phần DOM
+        this.input = wrapper.querySelector('.search-input');
+        this.suggestionsBox = wrapper.querySelector('.suggestions');
+        this.resultBox = wrapper.querySelector('.result-box');
+        this.contentB = wrapper.querySelector('.content-b');
+        this.nextSelect = wrapper.querySelector('.next-select');
+        this.nextContent = wrapper.querySelector('.next-content');
+
+        this.bindEvents();
+      }
+
+      bindEvents() {
+        // Sự kiện gõ phím
+        this.input.addEventListener('input', () => {
+          const query = this.input.value.trim().toLowerCase();
+          if (query.length < 1) {
+            this.suggestionsBox.style.display = 'none';
+            this.resultBox.style.display = 'none';
+            return;
+          }
+
+          // Tìm kiếm siêu tốc trên mảng RAM chung (globalData)
+          const matched = globalData.filter(row => row[0] && row[0].toString().toLowerCase().includes(query)).slice(0, 10);
+          
+          this.suggestionsBox.innerHTML = '';
+          if (matched.length > 0) {
+            matched.forEach(row => {
+              const itemText = row[0].toString();
+              const div = document.createElement('div');
+              div.className = 'suggestion-item';
+              div.textContent = itemText;
+              
+              div.onclick = () => {
+                this.input.value = itemText;
+                this.suggestionsBox.style.display = 'none';
+                this.showDetails(itemText);
+              };
+              this.suggestionsBox.appendChild(div);
+            });
+            this.suggestionsBox.style.display = 'block';
+          } else {
+            this.suggestionsBox.style.display = 'none';
+          }
+        });
+
+        // Sự kiện đổi dropdown
+        this.nextSelect.addEventListener('change', () => {
+          const selectedRowIndex = this.nextSelect.value;
+          this.nextContent.textContent = globalData[selectedRowIndex][1] ? globalData[selectedRowIndex][1].toString() : "Không có dữ liệu";
+        });
+
+        // Ẩn menu khi click ra ngoài (áp dụng riêng cho ô này)
+        document.addEventListener('click', (e) => {
+          if (e.target !== this.input && e.target !== this.suggestionsBox) {
+            this.suggestionsBox.style.display = 'none';
+          }
+        });
+      }
+
+      showDetails(exactQuery) {
+        const qLower = exactQuery.toLowerCase();
+        const index = globalData.findIndex(row => row[0] && row[0].toString().toLowerCase() === qLower);
+
+        if (index !== -1) {
+          const dataRow = globalData[index];
+          this.contentB.textContent = dataRow[1] ? dataRow[1].toString() : "Không có dữ liệu ở cột B";
+          
+          this.nextSelect.innerHTML = '';
+          const limit = Math.min(index + 11, globalData.length);
+          let hasNext = false;
+
+          for (let j = index + 1; j < limit; j++) {
+            const nextAVal = globalData[j][0] ? globalData[j][0].toString() : "";
+            if (nextAVal) {
+              hasNext = true;
+              const optionEl = document.createElement('option');
+              optionEl.textContent = nextAVal; 
+              optionEl.value = j; // Giá trị ẩn là index
+              this.nextSelect.appendChild(optionEl);
+            }
+          }
+
+          if (hasNext) {
+            const firstOptionIndex = this.nextSelect.value;
+            this.nextContent.textContent = globalData[firstOptionIndex][1] ? globalData[firstOptionIndex][1].toString() : "Không có dữ liệu";
+            this.nextContent.style.display = 'block';
+          } else {
+            this.nextSelect.innerHTML = '<option>Không có dữ liệu tiếp theo</option>';
+            this.nextContent.style.display = 'none';
+          }
+
+          this.resultBox.style.display = 'flex';
+        }
+      }
+    }
+
+    // --- 4. KHỞI TẠO 6 Ô ---
+    function initGrid() {
+      const grid = document.getElementById('appGrid');
+      grid.innerHTML = ''; // Xóa sạch trước khi vẽ
+      for (let i = 1; i <= 6; i++) {
+        new SearchWidget(i, grid); // "Đúc" ra 6 đối tượng Widget
+      }
+    }
+  </script>
+</body>
+</html>
